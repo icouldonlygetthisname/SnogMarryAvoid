@@ -25,6 +25,7 @@ When a guild mate or someone in your group has a newer version, the addon tells 
 - **Open the window** with the minimap button, the addon compartment, or `/sma`. You can add a player by typing their name, too.
 - **Tabs** under the window split the list into happy, meh and avoided players, with avoided guild members (Olympus, and your own guild rules) on a tab of their own. Under-review players are on the avoid tab, below the rest. When you open a player, the window switches to their tab.
 - **Edit** a player by clicking them in the list. Change the face, role or note and press **Save**.
+- **Remove** a happy or meh player with the **Remove** button on their row.
 - **Delete** players with **Delete** in the editor, or tick several and use **Delete selected**. Ticks and **Select all** only cover the tab you're on. **Delete all** clears everything, on every tab.
 
 ## Avoided players
@@ -48,6 +49,8 @@ Players in any guild with **Olympus** anywhere in its name (Olympus II, The Olym
 | `/sma avoidguild exact Knights` | Only the guild called exactly "Knights" |
 
 Upper and lower case don't matter. Adding a rule again with a different match changes it.
+
+**When someone leaves**, the addon takes them off your avoid list the next time you see them in another guild, or in no guild. That's only for players the addon added itself: if you changed their face or note, they stay. If they join an avoided guild again, they're added again.
 
 To find them before you meet them, press **Find Olympus** in the window or type `/sma who`. It searches /who for Olympus members who are online and adds them. If you have your own guild rules, each press searches the next one. /who lists at most 50 players per search. Any /who you run yourself is checked too.
 

@@ -2,3 +2,5 @@
 .gitattributes export-ignore
 tools/ export-ignore
 *.tga binary
+tests/ export-ignore
+CLAUDE.md export-ignore

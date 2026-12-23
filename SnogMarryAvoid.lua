@@ -607,6 +607,18 @@ function SMA:DeleteKeys(keys)
 	Print("Deleted " .. #keys .. " entries.")
 end
 
+-- The row Remove button on the happy and meh tabs: one of your own entries, no confirmation.
+function SMA:RemovePlayer(key)
+	local e = db.players[key]
+	if not e then return end
+	RemoveOwn(key)
+	frame.checked[key] = nil
+	if key == frame.editKey then self:Load(nil) end
+	Print(FaceText(e.face) .. " Removed " .. Escape(e.name) .. ".")
+	self:Refresh()
+	self:OnOwnListChanged()
+end
+
 function SMA:DeleteSelected()
 	local keys = {}
 	for key in pairs(frame.checked) do keys[#keys + 1] = key end
@@ -740,9 +752,16 @@ local function InitRow(row, entry)
 			SMA:Load(row.entry.name)
 			frame.noteBox:SetFocus()
 		end)
+		-- quick remove on the happy and meh tabs
+		row.removeButton = CreateFrame("Button", nil, row, "UIPanelButtonTemplate")
+		row.removeButton:SetSize(64, 20)
+		row.removeButton:SetPoint("RIGHT", row.editButton, "LEFT", -2, 0)
+		row.removeButton:SetText(REMOVE or "Remove")
+		row.removeButton:SetScript("OnClick", function()
+			if row.entry.key then SMA:RemovePlayer(row.entry.key) end
+		end)
 		row.noteText = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 		row.noteText:SetPoint("LEFT", 200, 0)
-		row.noteText:SetPoint("RIGHT", row.editButton, "LEFT", -4, 0)
 		row.noteText:SetJustifyH("LEFT")
 		row.noteText:SetWordWrap(false)
 		row:SetScript("OnClick", function(self)
@@ -751,8 +770,11 @@ local function InitRow(row, entry)
 	end
 	row.entry = entry
 	local isHeader = entry.header ~= nil
+	local canRemove = not isHeader and not entry.from and entry.face ~= nil and entry.face < FACE_AVOID
 	row.check:SetShown(not isHeader)
 	row.editButton:SetShown(not isHeader)
+	row.removeButton:SetShown(canRemove)
+	row.noteText:SetPoint("RIGHT", canRemove and row.removeButton or row.editButton, "LEFT", -4, 0)
 	row.faceIcon:SetShown(not isHeader)
 	row.noteText:SetShown(not isHeader)
 	row.nameText:ClearAllPoints()
@@ -1375,18 +1397,52 @@ function SMA:CheckUnitGuild(unit)
 	if not db then return end
 	local name = NameFromUnit(unit)
 	if not name then return end
-	self:CheckGuildMember(name, GetGuildInfo(unit), unit)
+	local guildName = GetGuildInfo(unit)
+	if guildName ~= nil and not Accessible(guildName) then return end -- secret
+	-- No guild: trusted only for a unit you can see (target, mouseover, a group member nearby). A group
+	-- member far away, or a nameplate that has only just appeared, may not have its guild loaded yet.
+	if guildName == nil and not unit:find("^nameplate") then
+		local visible = UnitIsVisible(unit)
+		if Accessible(visible) and visible then guildName = "" end
+	end
+	self:CheckGuildMember(name, guildName, unit)
 end
 
--- A player seen in a guild (from a unit, or a /who result when unit is nil). Adds them as :( if the
--- guild matches a rule. quiet skips the per-player chat line and window refresh (the /who scan
--- prints one summary). Returns true if they were added.
+-- An entry the addon added for a guild rule and you haven't changed (face and note as it left them).
+local function IsUntouchedAuto(e)
+	return e.auto ~= nil and e.face == FACE_AVOID and e.note == "Auto: guild <" .. e.auto .. ">"
+end
+
+-- A player seen in a guild (from a unit, or a /who result when unit is nil). guildName "" means
+-- they're in no guild; nil means unknown. Adds them as :( if the guild matches a rule, and removes
+-- an untouched auto entry once they're seen outside every avoided guild. quiet skips the
+-- per-player chat line and window refresh (the /who scan prints one summary).
+-- Returns "added" or "removed" when the list changed.
 function SMA:CheckGuildMember(name, guildName, unit, quiet)
 	if not name or IsMe(name) then return end
 	local display = DisplayName(name)
 	local key = display and Key(display)
 	if not key then return end
-	if not Accessible(guildName) or type(guildName) ~= "string" or guildName == "" then return end
+	if not Accessible(guildName) or type(guildName) ~= "string" then return end
+	local noGuild = guildName == ""
+	local own = db.players[key]
+	if own and IsUntouchedAuto(own) then
+		if noGuild or not MatchGuildRule(guildName) then
+			-- they've left: not set in autoSkip, so they come back if they rejoin an avoided guild
+			db.players[key] = nil
+			if not quiet then
+				Print(FaceText(FACE_AVOID) .. " Removed " .. Escape(own.name) .. ": left <" .. Escape(own.auto) .. ">"
+					.. (noGuild and ", now in no guild." or (", now in <" .. Escape(guildName) .. ">.")))
+				if frame and frame:IsShown() then self:Refresh() end
+			end
+			self:OnOwnListChanged()
+			return "removed"
+		elseif guildName ~= own.auto then
+			-- moved to another avoided guild: keep them, with the new guild name
+			own.auto, own.note = guildName, "Auto: guild <" .. guildName .. ">"
+		end
+	end
+	if noGuild then return end
 	local firstKey = FirstNameKey(display)
 	local old = firstKey and firstKey ~= key and db.players[firstKey]
 	if old and old.auto and not db.players[key] and old.guild == guildName then
@@ -1435,7 +1491,7 @@ function SMA:CheckGuildMember(name, guildName, unit, quiet)
 		if frame and frame:IsShown() then self:Refresh() end
 	end
 	self:OnOwnListChanged()
-	return true
+	return "added"
 end
 
 -- /who ------------------------------------------------------------------------------------------
@@ -1481,15 +1537,20 @@ end
 function SMA:OnWhoListUpdate()
 	if not (C_FriendList and C_FriendList.GetNumWhoResults and C_FriendList.GetWhoInfo) then return end
 	local num, total = C_FriendList.GetNumWhoResults()
-	local added, found = 0, 0
+	local added, removed, found = 0, 0, 0
 	for i = 1, num or 0 do
 		local info = C_FriendList.GetWhoInfo(i)
 		if info and Accessible(info.fullName) and Accessible(info.fullGuildName) then
 			if MatchGuildRule(info.fullGuildName) and not IsMe(info.fullName) then found = found + 1 end
-			if self:CheckGuildMember(info.fullName, info.fullGuildName, nil, true) then added = added + 1 end
+			-- a /who result with no guild has an empty guild name, which counts as "no guild"
+			local changed = self:CheckGuildMember(info.fullName, info.fullGuildName or "", nil, true)
+			if changed == "added" then added = added + 1 elseif changed == "removed" then removed = removed + 1 end
 		end
 	end
-	if added > 0 and frame and frame:IsShown() then self:Refresh() end
+	if (added > 0 or removed > 0) and frame and frame:IsShown() then self:Refresh() end
+	if removed > 0 then
+		Print(FaceText(FACE_AVOID) .. " Removed " .. removed .. " players from /who who have left their avoided guild.")
+	end
 	if whoPending then
 		local rule = whoPending
 		whoPending = nil
